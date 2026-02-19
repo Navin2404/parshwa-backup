@@ -1,0 +1,292 @@
+// Parshwa Ply & Glass - Prisma Schema
+// Database: MySQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  MANAGEMENT
+  SALES
+  OPERATIONS
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum OrderStatus {
+  ENQUIRY
+  PROFORMA_INVOICE
+  PURCHASE_ORDER
+  IN_PRODUCTION
+  READY_FOR_DISPATCH
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PARTIAL
+  PAID
+  OVERDUE
+}
+
+enum VendorStatus {
+  ACTIVE
+  INACTIVE
+  BLACKLISTED
+}
+
+enum ProductCategory {
+  PLYWOOD
+  GLASS
+  VENEER
+  LAMINATE
+  HARDWARE
+  OTHER
+}
+
+enum MovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+enum DeliveryType {
+  IN_HOUSE
+  VENDOR_MANAGED
+  SELF_PICKUP
+}
+
+// ─────────────────────────────────────────────
+// User Management
+// ─────────────────────────────────────────────
+
+model User {
+  id           Int        @id @default(autoincrement())
+  email        String     @unique
+  password     String
+  role         UserRole   @default(SALES)
+  status       UserStatus @default(ACTIVE)
+  profile      Profile?
+  createdOrders Order[]   @relation("CreatedByUser")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@map("users")
+}
+
+model Profile {
+  id          Int     @id @default(autoincrement())
+  firstName   String  @db.VarChar(100)
+  lastName    String  @db.VarChar(100)
+  phone       String? @db.VarChar(20)
+  avatar      String? @db.Text
+  department  String? @db.VarChar(100)
+  designation String? @db.VarChar(100)
+  userId      Int     @unique
+  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+// ─────────────────────────────────────────────
+// Customer Management
+// ─────────────────────────────────────────────
+
+model Customer {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(200)
+  company      String?  @db.VarChar(200)
+  email        String?  @db.VarChar(200)
+  phone        String   @db.VarChar(20)
+  address      String?  @db.Text
+  city         String?  @db.VarChar(100)
+  gstNumber    String?  @db.VarChar(20)
+  panNumber    String?  @db.VarChar(20)
+  creditLimit  Float    @default(0)
+  orders       Order[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("customers")
+}
+
+// ─────────────────────────────────────────────
+// Vendor Management
+// ─────────────────────────────────────────────
+
+model Vendor {
+  id            Int          @id @default(autoincrement())
+  name          String       @db.VarChar(200)
+  contactPerson String?      @db.VarChar(200)
+  email         String?      @db.VarChar(200)
+  phone         String       @db.VarChar(20)
+  address       String?      @db.Text
+  city          String?      @db.VarChar(100)
+  gstNumber     String?      @db.VarChar(20)
+  panNumber     String?      @db.VarChar(20)
+  bankName      String?      @db.VarChar(200)
+  bankAccount   String?      @db.VarChar(50)
+  bankIfsc      String?      @db.VarChar(20)
+  rating        Float        @default(0)
+  status        VendorStatus @default(ACTIVE)
+  products      Product[]
+  payables      Payable[]
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@map("vendors")
+}
+
+// ─────────────────────────────────────────────
+// Product & Inventory
+// ─────────────────────────────────────────────
+
+model Product {
+  id           Int             @id @default(autoincrement())
+  name         String          @db.VarChar(200)
+  sku          String          @unique @db.VarChar(100)
+  category     ProductCategory
+  brand        String?         @db.VarChar(100)
+  unit         String          @db.VarChar(20) // sqft, pieces, sheets
+  description  String?         @db.Text
+  mrp          Float
+  sellingPrice Float
+  costPrice    Float
+  minStock     Float           @default(0)
+  currentStock Float           @default(0)
+  vendorId     Int?
+  vendor       Vendor?         @relation(fields: [vendorId], references: [id])
+  images       ProductImage[]
+  orderItems   OrderItem[]
+  movements    InventoryMovement[]
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@map("products")
+}
+
+model ProductImage {
+  id        Int     @id @default(autoincrement())
+  url       String  @db.Text
+  alt       String? @db.VarChar(200)
+  isPrimary Boolean @default(false)
+  productId Int
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("product_images")
+}
+
+model InventoryMovement {
+  id          Int          @id @default(autoincrement())
+  type        MovementType
+  quantity    Float
+  note        String?      @db.Text
+  reference   String?      @db.VarChar(100) // order ID, PO number, etc.
+  productId   Int
+  product     Product      @relation(fields: [productId], references: [id])
+  createdAt   DateTime     @default(now())
+
+  @@map("inventory_movements")
+}
+
+// ─────────────────────────────────────────────
+// Order Management
+// ─────────────────────────────────────────────
+
+model Order {
+  id              Int           @id @default(autoincrement())
+  orderNumber     String        @unique @db.VarChar(50)
+  status          OrderStatus   @default(ENQUIRY)
+  paymentStatus   PaymentStatus @default(PENDING)
+  customerId      Int
+  customer        Customer      @relation(fields: [customerId], references: [id])
+  items           OrderItem[]
+  subtotal        Float         @default(0)
+  taxAmount       Float         @default(0)
+  discountAmount  Float         @default(0)
+  totalAmount     Float         @default(0)
+  paidAmount      Float         @default(0)
+  deliveryAddress String?       @db.Text
+  deliveryType    DeliveryType  @default(IN_HOUSE)
+  notes           String?       @db.Text
+  deliveryDate    DateTime?
+  deliveredAt     DateTime?
+  otpCode         String?       @db.VarChar(10)
+  otpVerified     Boolean       @default(false)
+  invoices        Invoice[]
+  createdById     Int
+  createdBy       User          @relation("CreatedByUser", fields: [createdById], references: [id])
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id        Int     @id @default(autoincrement())
+  orderId   Int
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  quantity  Float
+  unitPrice Float
+  total     Float
+
+  @@map("order_items")
+}
+
+// ─────────────────────────────────────────────
+// Invoicing
+// ─────────────────────────────────────────────
+
+model Invoice {
+  id            Int           @id @default(autoincrement())
+  invoiceNumber String        @unique @db.VarChar(50)
+  orderId       Int
+  order         Order         @relation(fields: [orderId], references: [id])
+  amount        Float
+  dueDate       DateTime
+  paymentStatus PaymentStatus @default(PENDING)
+  notes         String?       @db.Text
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@map("invoices")
+}
+
+// ─────────────────────────────────────────────
+// Payables (to vendors)
+// ─────────────────────────────────────────────
+
+model Payable {
+  id            Int           @id @default(autoincrement())
+  vendorId      Int
+  vendor        Vendor        @relation(fields: [vendorId], references: [id])
+  description   String        @db.VarChar(500)
+  amount        Float
+  paidAmount    Float         @default(0)
+  dueDate       DateTime
+  paymentStatus PaymentStatus @default(PENDING)
+  reference     String?       @db.VarChar(100)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@map("payables")
+}
