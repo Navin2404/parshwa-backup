@@ -23,6 +23,7 @@ export const API_ENDPOINTS = {
   ORDERS: {
     BASE: '/v1/orders',
     BY_ID: (id: number) => `/v1/orders/${id}`,
+    STATUS: (id: number) => `/v1/orders/${id}/status`,
   },
 
   // Customers
@@ -47,6 +48,13 @@ export const API_ENDPOINTS = {
   INVOICES: {
     BASE: '/v1/invoices',
     BY_ID: (id: number) => `/v1/invoices/${id}`,
+  },
+
+  // Payables
+  PAYABLES: {
+    BASE: '/v1/payables',
+    BY_ID: (id: number) => `/v1/payables/${id}`,
+    PAYMENT: (id: number) => `/v1/payables/${id}/payment`,
   },
 
   // Reports

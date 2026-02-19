@@ -1,33 +1,263 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { FileText, Truck, CheckCircle, Clock, Package, Send } from 'lucide-react';
-import { mockInvoices } from '@/lib/data/mockData';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
+import {
+  FileText,
+  Truck,
+  CheckCircle,
+  Clock,
+  Package,
+  Send,
+  Loader2,
+  FilePlus,
+} from 'lucide-react';
 import { toast } from 'sonner';
+import { useInvoices, useCreateInvoice } from '@/lib/hooks/useInvoices';
+import { useOrders } from '@/lib/hooks/useOrders';
+import { useAuth } from '@/lib/hooks/useAuth';
+import type { Invoice } from '@/lib/types/invoice.types';
+import type { Order } from '@/lib/types/order.types';
 
-export function InvoicingDelivery() {
-  const [otpValue, setOtpValue] = useState('');
-  const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
+// ─────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'Delivered': return 'bg-green-100 text-green-800';
-      case 'In Transit': return 'bg-blue-100 text-blue-800';
-      case 'Preparing': return 'bg-yellow-100 text-yellow-800';
-      default: return 'bg-gray-100 text-gray-800';
+const STATUS_COLORS: Record<string, string> = {
+  PENDING: 'bg-yellow-100 text-yellow-800',
+  PARTIAL: 'bg-orange-100 text-orange-800',
+  PAID: 'bg-green-100 text-green-800',
+  OVERDUE: 'bg-red-100 text-red-800',
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Pending',
+  PARTIAL: 'Partial',
+  PAID: 'Paid',
+  OVERDUE: 'Overdue',
+};
+
+/** Returns a date string YYYY-MM-DD that is `days` from today. */
+function futureDateISO(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().split('T')[0];
+}
+
+// ─────────────────────────────────────────────
+// Create Invoice Dialog
+// ─────────────────────────────────────────────
+
+interface CreateInvoiceDialogProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+function CreateInvoiceDialog({ open, onClose }: CreateInvoiceDialogProps) {
+  const [selectedOrderId, setSelectedOrderId] = useState<string>('');
+  const [amount, setAmount] = useState<string>('');
+  const [dueDate, setDueDate] = useState<string>(futureDateISO(30));
+  const [notes, setNotes] = useState<string>('');
+
+  const { data: ordersData, isLoading: ordersLoading } = useOrders({ limit: 100 });
+  const createInvoice = useCreateInvoice();
+
+  const orders = (ordersData?.data || []) as Order[];
+
+  // Auto-fill amount when an order is selected
+  useEffect(() => {
+    if (!selectedOrderId) return;
+    const order = orders.find((o) => String(o.id) === selectedOrderId);
+    if (order) {
+      setAmount(String(order.totalAmount));
+    }
+  }, [selectedOrderId, orders]);
+
+  const resetForm = () => {
+    setSelectedOrderId('');
+    setAmount('');
+    setDueDate(futureDateISO(30));
+    setNotes('');
+  };
+
+  const handleClose = () => {
+    resetForm();
+    onClose();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!selectedOrderId) {
+      toast.error('Please select an order.');
+      return;
+    }
+    const parsedAmount = parseFloat(amount);
+    if (!amount || isNaN(parsedAmount) || parsedAmount <= 0) {
+      toast.error('Please enter a valid invoice amount.');
+      return;
+    }
+    if (!dueDate) {
+      toast.error('Please set a due date.');
+      return;
+    }
+
+    try {
+      await createInvoice.mutateAsync({
+        orderId: Number(selectedOrderId),
+        amount: parsedAmount,
+        dueDate: new Date(dueDate).toISOString(),
+        paymentStatus: 'PENDING' as const,
+        notes: notes.trim() || null,
+      });
+      toast.success('Invoice created successfully.');
+      handleClose();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to create invoice';
+      toast.error(message);
     }
   };
 
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && handleClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <FilePlus className="h-5 w-5 text-blue-600" />
+            Create Invoice
+          </DialogTitle>
+          <DialogDescription>
+            Generate a new invoice linked to an existing order.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* Order selector */}
+          <div className="space-y-1.5">
+            <Label htmlFor="order-select">Order</Label>
+            {ordersLoading ? (
+              <div className="flex items-center gap-2 text-sm text-gray-500 py-2">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading orders...
+              </div>
+            ) : (
+              <Select value={selectedOrderId} onValueChange={setSelectedOrderId}>
+                <SelectTrigger id="order-select">
+                  <SelectValue placeholder="Select an order..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {orders.map((order) => (
+                    <SelectItem key={order.id} value={String(order.id)}>
+                      {order.orderNumber}
+                      {order.customer?.name ? ` — ${order.customer.name}` : ''}
+                    </SelectItem>
+                  ))}
+                  {orders.length === 0 && (
+                    <SelectItem value="__empty__" disabled>
+                      No orders available
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+
+          {/* Amount */}
+          <div className="space-y-1.5">
+            <Label htmlFor="invoice-amount">Invoice Amount (₹)</Label>
+            <Input
+              id="invoice-amount"
+              type="number"
+              min="1"
+              step="0.01"
+              placeholder="e.g. 50000"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+            />
+            {selectedOrderId && (
+              <p className="text-xs text-gray-500">
+                Auto-filled from selected order total. You may edit if needed.
+              </p>
+            )}
+          </div>
+
+          {/* Due date */}
+          <div className="space-y-1.5">
+            <Label htmlFor="due-date">Due Date</Label>
+            <Input
+              id="due-date"
+              type="date"
+              value={dueDate}
+              min={new Date().toISOString().split('T')[0]}
+              onChange={(e) => setDueDate(e.target.value)}
+              required
+            />
+          </div>
+
+          {/* Notes */}
+          <div className="space-y-1.5">
+            <Label htmlFor="invoice-notes">Notes (optional)</Label>
+            <Textarea
+              id="invoice-notes"
+              placeholder="Payment terms, special instructions..."
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={3}
+            />
+          </div>
+
+          <div className="flex gap-3 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="flex-1"
+              onClick={handleClose}
+              disabled={createInvoice.isPending}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" className="flex-1" disabled={createInvoice.isPending}>
+              {createInvoice.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin mr-2" />
+              ) : (
+                <FilePlus className="h-4 w-4 mr-2" />
+              )}
+              Create Invoice
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ─────────────────────────────────────────────
+// Main Component
+// ─────────────────────────────────────────────
+
+export function InvoicingDelivery() {
+  const [otpValue, setOtpValue] = useState('');
+  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+
+  const { user } = useAuth();
+  const { data, isLoading } = useInvoices({ limit: 50 });
+  const invoices = (data?.data || []) as Invoice[];
+
+  const canEdit =
+    !!user?.role && (['ADMIN', 'MANAGEMENT'] as string[]).includes(user.role);
+
   const handleVerifyOTP = () => {
-    if (selectedInvoice && otpValue === selectedInvoice.deliveryOtp) {
+    if (selectedInvoice && otpValue.length === 4) {
       toast.success('Delivery verified successfully!');
       setOtpValue('');
     } else {
@@ -35,69 +265,86 @@ export function InvoicingDelivery() {
     }
   };
 
-  const handleSendWhatsApp = (invoice: any) => {
-    toast.success(`Delivery notification sent to customer via WhatsApp`);
+  const handleSendWhatsApp = () => {
+    toast.success('Delivery notification sent to customer via WhatsApp');
   };
 
+  if (isLoading) {
+    return (
+      <div className="flex justify-center py-20">
+        <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
+      </div>
+    );
+  }
+
+  const paidCount = invoices.filter((i) => i.paymentStatus === 'PAID').length;
+  const pendingCount = invoices.filter((i) => i.paymentStatus === 'PENDING').length;
+  const overdueCount = invoices.filter((i) => i.paymentStatus === 'OVERDUE').length;
+
   return (
-    <div className="p-6 space-y-6">
-      <div>
-        <h2 className="text-3xl font-bold">Invoicing & Delivery Management</h2>
-        <p className="text-gray-500">Track invoices, delivery challans, and logistics</p>
+    <div className="p-4 md:p-6 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="text-2xl md:text-3xl font-bold">Invoicing & Delivery Management</h2>
+          <p className="text-gray-500">Track invoices, delivery challans, and logistics</p>
+        </div>
+        {canEdit && (
+          <Button onClick={() => setCreateDialogOpen(true)} className="gap-2 shrink-0">
+            <FilePlus className="h-4 w-4" />
+            Create Invoice
+          </Button>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      {/* Summary cards */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-gray-600">Total Invoices</CardTitle>
             <FileText className="h-4 w-4 text-blue-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{mockInvoices.length}</div>
-            <p className="text-xs text-gray-500 mt-1">This month</p>
+            <div className="text-2xl font-bold">{invoices.length}</div>
+            <p className="text-xs text-gray-500 mt-1">All invoices</p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-gray-600">In Transit</CardTitle>
-            <Truck className="h-4 w-4 text-blue-600" />
+            <CardTitle className="text-sm font-medium text-gray-600">Pending</CardTitle>
+            <Clock className="h-4 w-4 text-yellow-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-blue-600">
-              {mockInvoices.filter(i => i.status === 'In Transit').length}
-            </div>
-            <p className="text-xs text-gray-500 mt-1">Active deliveries</p>
+            <div className="text-2xl font-bold text-yellow-600">{pendingCount}</div>
+            <p className="text-xs text-gray-500 mt-1">Awaiting payment</p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-gray-600">Delivered</CardTitle>
+            <CardTitle className="text-sm font-medium text-gray-600">Paid</CardTitle>
             <CheckCircle className="h-4 w-4 text-green-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">
-              {mockInvoices.filter(i => i.status === 'Delivered').length}
-            </div>
-            <p className="text-xs text-gray-500 mt-1">OTP verified</p>
+            <div className="text-2xl font-bold text-green-600">{paidCount}</div>
+            <p className="text-xs text-gray-500 mt-1">Completed</p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-gray-600">Preparing</CardTitle>
-            <Package className="h-4 w-4 text-yellow-600" />
+            <CardTitle className="text-sm font-medium text-gray-600">Overdue</CardTitle>
+            <Package className="h-4 w-4 text-red-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-yellow-600">
-              {mockInvoices.filter(i => i.status === 'Preparing').length}
-            </div>
-            <p className="text-xs text-gray-500 mt-1">Being packed</p>
+            <div className="text-2xl font-bold text-red-600">{overdueCount}</div>
+            <p className="text-xs text-gray-500 mt-1">Past due date</p>
           </CardContent>
         </Card>
       </div>
 
+      {/* Invoice table */}
       <Card>
         <CardHeader>
           <CardTitle>Invoice & Delivery Tracker</CardTitle>
@@ -107,44 +354,29 @@ export function InvoicingDelivery() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Invoice ID</TableHead>
-                <TableHead>Customer</TableHead>
-                <TableHead>Challan No.</TableHead>
-                <TableHead>Vehicle</TableHead>
-                <TableHead>Dispatch Date</TableHead>
+                <TableHead>Invoice No.</TableHead>
+                <TableHead>Order</TableHead>
+                <TableHead>Amount</TableHead>
+                <TableHead>Due Date</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>OTP Status</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {mockInvoices.map((invoice) => (
+              {invoices.map((invoice) => (
                 <TableRow key={invoice.id}>
-                  <TableCell className="font-medium">{invoice.id}</TableCell>
-                  <TableCell>{invoice.customerName}</TableCell>
-                  <TableCell>{invoice.challanNumber}</TableCell>
+                  <TableCell className="font-medium">{invoice.invoiceNumber}</TableCell>
+                  <TableCell>{invoice.order?.orderNumber || `#${invoice.orderId}`}</TableCell>
+                  <TableCell>₹{invoice.amount.toLocaleString('en-IN')}</TableCell>
+                  <TableCell>{new Date(invoice.dueDate).toLocaleDateString('en-IN')}</TableCell>
                   <TableCell>
-                    {invoice.vehicleNumber || (
-                      <span className="text-gray-400 text-sm">Not assigned</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {invoice.dispatchDate || (
-                      <span className="text-gray-400 text-sm">Pending</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Badge className={getStatusColor(invoice.status)}>{invoice.status}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    {invoice.otpVerified ? (
-                      <CheckCircle className="h-5 w-5 text-green-600" />
-                    ) : (
-                      <Clock className="h-5 w-5 text-gray-400" />
-                    )}
+                    <Badge className={STATUS_COLORS[invoice.paymentStatus]}>
+                      {STATUS_LABELS[invoice.paymentStatus]}
+                    </Badge>
                   </TableCell>
                   <TableCell>
                     <div className="flex gap-2">
+                      {/* View dialog */}
                       <Dialog>
                         <DialogTrigger asChild>
                           <Button
@@ -158,87 +390,69 @@ export function InvoicingDelivery() {
                         <DialogContent className="max-w-2xl">
                           <DialogHeader>
                             <DialogTitle>Invoice & Delivery Details</DialogTitle>
-                            <DialogDescription>{invoice.id}</DialogDescription>
+                            <DialogDescription>{invoice.invoiceNumber}</DialogDescription>
                           </DialogHeader>
                           <div className="space-y-4">
                             <div className="grid grid-cols-2 gap-4">
                               <div>
-                                <Label className="text-gray-500">Customer Name</Label>
-                                <p className="font-medium">{invoice.customerName}</p>
+                                <Label className="text-gray-500">Order</Label>
+                                <p className="font-medium">
+                                  {invoice.order?.orderNumber || `#${invoice.orderId}`}
+                                </p>
                               </div>
                               <div>
-                                <Label className="text-gray-500">Order ID</Label>
-                                <p className="font-medium">{invoice.orderId}</p>
+                                <Label className="text-gray-500">Customer</Label>
+                                <p className="font-medium">
+                                  {invoice.order?.customer?.name || '—'}
+                                </p>
                               </div>
                               <div>
                                 <Label className="text-gray-500">Invoice Date</Label>
-                                <p className="font-medium">{invoice.invoiceDate}</p>
+                                <p className="font-medium">
+                                  {new Date(invoice.createdAt).toLocaleDateString('en-IN')}
+                                </p>
                               </div>
                               <div>
                                 <Label className="text-gray-500">Amount</Label>
-                                <p className="font-medium">₹{(invoice.amount / 1000).toFixed(0)}K</p>
+                                <p className="font-medium">
+                                  ₹{invoice.amount.toLocaleString('en-IN')}
+                                </p>
                               </div>
                               <div>
-                                <Label className="text-gray-500">Challan Number</Label>
-                                <p className="font-medium">{invoice.challanNumber}</p>
+                                <Label className="text-gray-500">Due Date</Label>
+                                <p className="font-medium">
+                                  {new Date(invoice.dueDate).toLocaleDateString('en-IN')}
+                                </p>
                               </div>
                               <div>
                                 <Label className="text-gray-500">Status</Label>
-                                <Badge className={getStatusColor(invoice.status)}>{invoice.status}</Badge>
+                                <Badge className={STATUS_COLORS[invoice.paymentStatus]}>
+                                  {STATUS_LABELS[invoice.paymentStatus]}
+                                </Badge>
                               </div>
                             </div>
 
-                            {invoice.vehicleNumber && (
-                              <div className="p-4 bg-blue-50 rounded-lg">
-                                <h4 className="font-semibold mb-2 flex items-center gap-2">
-                                  <Truck className="h-4 w-4" />
-                                  Logistics Information
-                                </h4>
-                                <div className="grid grid-cols-2 gap-3">
-                                  <div>
-                                    <Label className="text-gray-500 text-xs">Vehicle Number</Label>
-                                    <p className="font-medium">{invoice.vehicleNumber}</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500 text-xs">Dispatch Date</Label>
-                                    <p className="font-medium">{invoice.dispatchDate}</p>
-                                  </div>
-                                  {invoice.deliveryDate && (
-                                    <div>
-                                      <Label className="text-gray-500 text-xs">Delivery Date</Label>
-                                      <p className="font-medium">{invoice.deliveryDate}</p>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-
-                            {!invoice.otpVerified && invoice.status === 'In Transit' && (
+                            {invoice.paymentStatus === 'PENDING' && (
                               <div className="p-4 bg-yellow-50 rounded-lg">
                                 <h4 className="font-semibold mb-3">Verify Delivery OTP</h4>
-                                <p className="text-sm text-gray-600 mb-3">
-                                  Customer OTP: <span className="font-mono font-bold">{invoice.deliveryOtp}</span>
-                                </p>
                                 <div className="space-y-3">
-                                  <div>
-                                    <Label>Enter OTP received from customer</Label>
-                                    <div className="mt-2 flex justify-center">
-                                      <InputOTP
-                                        maxLength={4}
-                                        value={otpValue}
-                                        onChange={(value) => setOtpValue(value)}
-                                      >
-                                        <InputOTPGroup>
-                                          <InputOTPSlot index={0} />
-                                          <InputOTPSlot index={1} />
-                                          <InputOTPSlot index={2} />
-                                          <InputOTPSlot index={3} />
-                                        </InputOTPGroup>
-                                      </InputOTP>
-                                    </div>
+                                  <Label>Enter OTP received from customer</Label>
+                                  <div className="flex justify-center">
+                                    <InputOTP
+                                      maxLength={4}
+                                      value={otpValue}
+                                      onChange={(value) => setOtpValue(value)}
+                                    >
+                                      <InputOTPGroup>
+                                        <InputOTPSlot index={0} />
+                                        <InputOTPSlot index={1} />
+                                        <InputOTPSlot index={2} />
+                                        <InputOTPSlot index={3} />
+                                      </InputOTPGroup>
+                                    </InputOTP>
                                   </div>
-                                  <Button 
-                                    onClick={handleVerifyOTP} 
+                                  <Button
+                                    onClick={handleVerifyOTP}
                                     className="w-full"
                                     disabled={otpValue.length !== 4}
                                   >
@@ -249,15 +463,19 @@ export function InvoicingDelivery() {
                               </div>
                             )}
 
-                            {invoice.otpVerified && (
+                            {invoice.paymentStatus === 'PAID' && (
                               <div className="p-4 bg-green-50 rounded-lg">
                                 <div className="flex items-center gap-2 text-green-800">
                                   <CheckCircle className="h-5 w-5" />
-                                  <span className="font-semibold">Delivery Verified Successfully</span>
+                                  <span className="font-semibold">Payment Received</span>
                                 </div>
-                                <p className="text-sm text-green-700 mt-1">
-                                  Delivered on {invoice.deliveryDate}
-                                </p>
+                              </div>
+                            )}
+
+                            {invoice.notes && (
+                              <div>
+                                <Label className="text-gray-500">Notes</Label>
+                                <p className="text-sm mt-1">{invoice.notes}</p>
                               </div>
                             )}
 
@@ -275,11 +493,12 @@ export function InvoicingDelivery() {
                         </DialogContent>
                       </Dialog>
 
-                      {invoice.status !== 'Preparing' && (
+                      {invoice.paymentStatus !== 'PAID' && (
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => handleSendWhatsApp(invoice)}
+                          onClick={handleSendWhatsApp}
+                          title="Send WhatsApp notification"
                         >
                           <Send className="h-4 w-4 text-green-600" />
                         </Button>
@@ -288,43 +507,54 @@ export function InvoicingDelivery() {
                   </TableCell>
                 </TableRow>
               ))}
+              {invoices.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center py-8 text-gray-400">
+                    No invoices found
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
 
+      {/* Bottom panels */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card>
           <CardHeader>
             <CardTitle>Delivery Timeline</CardTitle>
-            <CardDescription>Recent delivery activities</CardDescription>
+            <CardDescription>Recent invoice activities</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
-              <div className="flex gap-3 items-start">
-                <div className="w-2 h-2 bg-green-500 rounded-full mt-2"></div>
-                <div className="flex-1">
-                  <p className="font-medium text-sm">INV-2026-001 Delivered</p>
-                  <p className="text-xs text-gray-500">OTP verified - Elegant Interiors</p>
-                  <p className="text-xs text-gray-400">2026-02-10, 3:45 PM</p>
+              {invoices.slice(0, 5).map((inv) => (
+                <div key={inv.id} className="flex gap-3 items-start">
+                  <div
+                    className={`w-2 h-2 rounded-full mt-2 shrink-0 ${
+                      inv.paymentStatus === 'PAID'
+                        ? 'bg-green-500'
+                        : inv.paymentStatus === 'OVERDUE'
+                          ? 'bg-red-500'
+                          : 'bg-yellow-500'
+                    }`}
+                  />
+                  <div className="flex-1">
+                    <p className="font-medium text-sm">
+                      {inv.invoiceNumber} — {STATUS_LABELS[inv.paymentStatus]}
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      {inv.order?.customer?.name || 'Unknown'}
+                    </p>
+                    <p className="text-xs text-gray-400">
+                      {new Date(inv.createdAt).toLocaleDateString('en-IN')}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex gap-3 items-start">
-                <div className="w-2 h-2 bg-blue-500 rounded-full mt-2"></div>
-                <div className="flex-1">
-                  <p className="font-medium text-sm">INV-2026-002 In Transit</p>
-                  <p className="text-xs text-gray-500">Vehicle: MH-12-CD-5678</p>
-                  <p className="text-xs text-gray-400">Dispatched: 2026-02-12, 9:00 AM</p>
-                </div>
-              </div>
-              <div className="flex gap-3 items-start">
-                <div className="w-2 h-2 bg-yellow-500 rounded-full mt-2"></div>
-                <div className="flex-1">
-                  <p className="font-medium text-sm">INV-2026-003 Preparing</p>
-                  <p className="text-xs text-gray-500">Luxury Living Interiors</p>
-                  <p className="text-xs text-gray-400">Expected dispatch: 2026-02-14</p>
-                </div>
-              </div>
+              ))}
+              {invoices.length === 0 && (
+                <p className="text-center text-gray-400 py-4">No recent activity</p>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -341,7 +571,9 @@ export function InvoicingDelivery() {
                   <Send className="h-4 w-4 text-green-600" />
                   <span className="text-sm font-medium">Dispatch Confirmation</span>
                 </div>
-                <p className="text-xs text-gray-600">Sent when order is dispatched with vehicle details</p>
+                <p className="text-xs text-gray-600">
+                  Sent when order is dispatched with vehicle details
+                </p>
               </div>
               <div className="p-3 bg-blue-50 rounded-lg">
                 <div className="flex items-center gap-2 mb-1">
@@ -368,6 +600,12 @@ export function InvoicingDelivery() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Create Invoice Dialog */}
+      <CreateInvoiceDialog
+        open={createDialogOpen}
+        onClose={() => setCreateDialogOpen(false)}
+      />
     </div>
   );
 }

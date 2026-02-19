@@ -1,47 +1,60 @@
 'use client';
 
 import {
-  BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
+  LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
 import {
   TrendingUp, TrendingDown, Package, ShoppingCart,
-  AlertTriangle, DollarSign, Truck,
+  AlertTriangle, DollarSign, Truck, Loader2,
 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { mockOrders, mockInventory, mockPayables, mockReceivables } from '@/lib/data/mockData';
+import { useDashboardStats } from '@/lib/hooks/useReports';
 import type { UserRole } from '@/lib/types/user.types';
 
-const revenueTrend = [
-  { month: 'Sep', revenue: 850000 },
-  { month: 'Oct', revenue: 920000 },
-  { month: 'Nov', revenue: 880000 },
-  { month: 'Dec', revenue: 1050000 },
-  { month: 'Jan', revenue: 1120000 },
-  { month: 'Feb', revenue: 1195000 },
-];
+const STATUS_LABELS: Record<string, string> = {
+  ENQUIRY: 'Enquiry',
+  PROFORMA_INVOICE: 'Proforma',
+  PURCHASE_ORDER: 'PO',
+  IN_PRODUCTION: 'Production',
+  READY_FOR_DISPATCH: 'Ready',
+  DISPATCHED: 'Dispatched',
+  DELIVERED: 'Delivered',
+  CANCELLED: 'Cancelled',
+};
+
+const STATUS_COLORS: Record<string, string> = {
+  ENQUIRY: '#6b7280',
+  PROFORMA_INVOICE: '#8b5cf6',
+  PURCHASE_ORDER: '#f59e0b',
+  IN_PRODUCTION: '#3b82f6',
+  READY_FOR_DISPATCH: '#06b6d4',
+  DISPATCHED: '#f97316',
+  DELIVERED: '#10b981',
+  CANCELLED: '#ef4444',
+};
 
 export function Dashboard({ userRole = 'ADMIN' }: { userRole?: UserRole }) {
-  const totalOrders = mockOrders.length;
-  const activeOrders = mockOrders.filter(
-    (o) => o.status === 'In Progress' || o.status === 'Approved',
-  ).length;
-  const totalRevenue = mockOrders.reduce((sum, o) => sum + o.totalAmount, 0);
-  const pendingPayments = mockReceivables.reduce((sum, r) => sum + r.balance, 0);
-  const lowStockItems = mockInventory.filter((i) => i.status === 'Low Stock').length;
-  const overduePayables = mockPayables.filter((p) => p.status === 'Overdue').length;
+  const { data: stats, isLoading } = useDashboardStats();
 
-  const orderStatusData = [
-    { name: 'Delivered', value: mockOrders.filter((o) => o.status === 'Delivered').length, color: '#10b981' },
-    { name: 'In Progress', value: mockOrders.filter((o) => o.status === 'In Progress').length, color: '#3b82f6' },
-    { name: 'Approved', value: mockOrders.filter((o) => o.status === 'Approved').length, color: '#f59e0b' },
-    { name: 'Raised', value: mockOrders.filter((o) => o.status === 'Raised').length, color: '#6b7280' },
-  ];
+  if (isLoading || !stats) {
+    return (
+      <div className="flex justify-center py-20">
+        <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
+      </div>
+    );
+  }
 
-  const materialStats = mockInventory.slice(0, 5).map((item) => ({
-    name: item.material.split(' - ')[1] ?? item.material,
-    movement: item.monthlyMovement,
+  const orderStatusData = Object.entries(stats.ordersByStatus || {}).map(([status, count]) => ({
+    name: STATUS_LABELS[status] || status,
+    value: count as number,
+    color: STATUS_COLORS[status] || '#6b7280',
+  }));
+
+  const revenueData = (stats.monthlyRevenue || []).map((item: { month: string; revenue: number }) => ({
+    month: item.month,
+    revenue: item.revenue,
   }));
 
   return (
@@ -65,10 +78,10 @@ export function Dashboard({ userRole = 'ADMIN' }: { userRole?: UserRole }) {
             <ShoppingCart className="h-4 w-4 text-blue-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{totalOrders}</div>
+            <div className="text-2xl font-bold">{stats.totalOrders}</div>
             <p className="text-xs text-green-600 flex items-center mt-1">
               <TrendingUp className="h-3 w-3 mr-1" />
-              {activeOrders} active
+              {stats.totalCustomers} customers
             </p>
           </CardContent>
         </Card>
@@ -79,37 +92,36 @@ export function Dashboard({ userRole = 'ADMIN' }: { userRole?: UserRole }) {
             <DollarSign className="h-4 w-4 text-green-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">₹{(totalRevenue / 100000).toFixed(2)}L</div>
+            <div className="text-2xl font-bold">₹{(stats.totalRevenue / 100000).toFixed(2)}L</div>
             <p className="text-xs text-green-600 flex items-center mt-1">
               <TrendingUp className="h-3 w-3 mr-1" />
-              +12% from last month
+              {stats.totalProducts} products
             </p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-gray-600">Pending Payments</CardTitle>
+            <CardTitle className="text-sm font-medium text-gray-600">Pending Payables</CardTitle>
             <AlertTriangle className="h-4 w-4 text-orange-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">₹{(pendingPayments / 100000).toFixed(2)}L</div>
+            <div className="text-2xl font-bold">₹{(stats.pendingPayablesTotal / 100000).toFixed(2)}L</div>
             <p className="text-xs text-orange-600 flex items-center mt-1">
-              {mockReceivables.filter((r) => r.status === 'Overdue').length} overdue invoices
+              {stats.overduePayablesCount} overdue
             </p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-gray-600">Inventory Alerts</CardTitle>
-            <Package className="h-4 w-4 text-red-600" />
+            <CardTitle className="text-sm font-medium text-gray-600">Vendors</CardTitle>
+            <Package className="h-4 w-4 text-purple-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{lowStockItems}</div>
-            <p className="text-xs text-red-600 flex items-center mt-1">
-              <TrendingDown className="h-3 w-3 mr-1" />
-              Low stock items
+            <div className="text-2xl font-bold">{stats.totalVendors}</div>
+            <p className="text-xs text-purple-600 flex items-center mt-1">
+              Active suppliers
             </p>
           </CardContent>
         </Card>
@@ -123,24 +135,28 @@ export function Dashboard({ userRole = 'ADMIN' }: { userRole?: UserRole }) {
             <CardDescription>Current order pipeline overview</CardDescription>
           </CardHeader>
           <CardContent className="h-64 md:h-80">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={orderStatusData}
-                  cx="50%"
-                  cy="50%"
-                  labelLine={false}
-                  label={({ name, value }) => `${name}: ${value}`}
-                  outerRadius={90}
-                  dataKey="value"
-                >
-                  {orderStatusData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
+            {orderStatusData.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={orderStatusData}
+                    cx="50%"
+                    cy="50%"
+                    labelLine={false}
+                    label={({ name, value }) => `${name}: ${value}`}
+                    outerRadius={90}
+                    dataKey="value"
+                  >
+                    {orderStatusData.map((entry: { color: string }, index: number) => (
+                      <Cell key={`cell-${index}`} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex items-center justify-center h-full text-gray-400">No orders yet</div>
+            )}
           </CardContent>
         </Card>
 
@@ -152,7 +168,7 @@ export function Dashboard({ userRole = 'ADMIN' }: { userRole?: UserRole }) {
           </CardHeader>
           <CardContent className="h-64 md:h-80">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={revenueTrend}>
+              <LineChart data={revenueData}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="month" />
                 <YAxis />
@@ -164,70 +180,36 @@ export function Dashboard({ userRole = 'ADMIN' }: { userRole?: UserRole }) {
           </CardContent>
         </Card>
 
-        {/* Top Moving Materials */}
-        <Card>
+        {/* Recent Orders */}
+        <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle>Top Moving Materials</CardTitle>
-            <CardDescription>Monthly movement analysis</CardDescription>
-          </CardHeader>
-          <CardContent className="h-64 md:h-80">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={materialStats}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} />
-                <YAxis />
-                <Tooltip />
-                <Legend />
-                <Bar dataKey="movement" fill="#10b981" name="Units Moved" />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        {/* Recent Activity */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Recent Activity</CardTitle>
-            <CardDescription>Latest updates and alerts</CardDescription>
+            <CardTitle>Recent Orders</CardTitle>
+            <CardDescription>Latest 5 orders</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
-              <div className="flex items-start gap-3 p-3 bg-blue-50 rounded-lg">
-                <Truck className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                <div>
-                  <p className="text-sm font-medium">Order INV-2026-002 in transit</p>
-                  <p className="text-xs text-gray-500">Vehicle MH-12-CD-5678 • Expected: 18 Feb</p>
+              {(stats.recentOrders || []).map((order: any) => (
+                <div key={order.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <Truck className="h-5 w-5 text-blue-600 flex-shrink-0" />
+                    <div>
+                      <p className="text-sm font-medium">{order.orderNumber}</p>
+                      <p className="text-xs text-gray-500">
+                        {order.customer?.name || 'Unknown'} {order.customer?.company ? `• ${order.customer.company}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-medium">₹{(order.totalAmount / 1000).toFixed(0)}K</span>
+                    <Badge className="text-xs">
+                      {STATUS_LABELS[order.status] || order.status}
+                    </Badge>
+                  </div>
                 </div>
-              </div>
-              <div className="flex items-start gap-3 p-3 bg-orange-50 rounded-lg">
-                <AlertTriangle className="h-5 w-5 text-orange-600 mt-0.5 flex-shrink-0" />
-                <div>
-                  <p className="text-sm font-medium">{lowStockItems} items below minimum stock</p>
-                  <p className="text-xs text-gray-500">Immediate procurement required</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3 p-3 bg-red-50 rounded-lg">
-                <DollarSign className="h-5 w-5 text-red-600 mt-0.5 flex-shrink-0" />
-                <div>
-                  <p className="text-sm font-medium">{overduePayables} overdue vendor payments</p>
-                  <p className="text-xs text-gray-500">
-                    Total: ₹
-                    {(
-                      mockPayables
-                        .filter((p) => p.status === 'Overdue')
-                        .reduce((s, p) => s + p.amount, 0) / 1000
-                    ).toFixed(0)}
-                    K
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3 p-3 bg-green-50 rounded-lg">
-                <Package className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                <div>
-                  <p className="text-sm font-medium">New order approved: ORD-2026-003</p>
-                  <p className="text-xs text-gray-500">Luxury Living Interiors • ₹3.25L</p>
-                </div>
-              </div>
+              ))}
+              {(!stats.recentOrders || stats.recentOrders.length === 0) && (
+                <p className="text-center text-gray-400 py-4">No recent orders</p>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -243,27 +225,21 @@ export function Dashboard({ userRole = 'ADMIN' }: { userRole?: UserRole }) {
           <CardContent>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="p-4 bg-gradient-to-br from-green-50 to-green-100 rounded-xl">
-                <p className="text-sm text-green-700 font-medium">Total Receivables</p>
+                <p className="text-sm text-green-700 font-medium">Total Revenue</p>
                 <p className="text-2xl font-bold text-green-900 mt-1">
-                  ₹{(mockReceivables.reduce((s, r) => s + r.balance, 0) / 100000).toFixed(2)}L
+                  ₹{(stats.totalRevenue / 100000).toFixed(2)}L
                 </p>
               </div>
               <div className="p-4 bg-gradient-to-br from-red-50 to-red-100 rounded-xl">
-                <p className="text-sm text-red-700 font-medium">Total Payables</p>
+                <p className="text-sm text-red-700 font-medium">Pending Payables</p>
                 <p className="text-2xl font-bold text-red-900 mt-1">
-                  ₹{(mockPayables.reduce((s, p) => s + p.amount, 0) / 100000).toFixed(2)}L
+                  ₹{(stats.pendingPayablesTotal / 100000).toFixed(2)}L
                 </p>
               </div>
               <div className="p-4 bg-gradient-to-br from-blue-50 to-blue-100 rounded-xl">
-                <p className="text-sm text-blue-700 font-medium">Net Working Capital</p>
+                <p className="text-sm text-blue-700 font-medium">Net Position</p>
                 <p className="text-2xl font-bold text-blue-900 mt-1">
-                  ₹
-                  {(
-                    (mockReceivables.reduce((s, r) => s + r.balance, 0) -
-                      mockPayables.reduce((s, p) => s + p.amount, 0)) /
-                    100000
-                  ).toFixed(2)}
-                  L
+                  ₹{((stats.totalRevenue - stats.pendingPayablesTotal) / 100000).toFixed(2)}L
                 </p>
               </div>
             </div>

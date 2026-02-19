@@ -1,345 +1,475 @@
 'use client';
 
 import { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import Link from 'next/link';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Search, Plus, Eye, Download, Filter } from 'lucide-react';
-import { mockOrders } from '@/lib/data/mockData';
+import { Separator } from '@/components/ui/separator';
+import { Search, Plus, Eye, Loader2, Trash2, RefreshCw, XCircle } from 'lucide-react';
+import { useOrders, useUpdateOrderStatus, useDeleteOrder } from '@/lib/hooks/useOrders';
+import { useAuth } from '@/lib/hooks/useAuth';
+import type { Order, OrderStatus } from '@/lib/types/order.types';
+import { toast } from 'sonner';
 
-export function OrderManagement() {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [selectedOrder, setSelectedOrder] = useState<any>(null);
+// ─────────────────────────────────────────────
+// Constants
+// ─────────────────────────────────────────────
 
-  const filteredOrders = mockOrders.filter(order => {
-    const matchesSearch = order.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         order.id.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === 'All' || order.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+const STATUS_LABELS: Record<OrderStatus, string> = {
+  ENQUIRY: 'Enquiry',
+  PROFORMA_INVOICE: 'Proforma Invoice',
+  PURCHASE_ORDER: 'Purchase Order',
+  IN_PRODUCTION: 'In Production',
+  READY_FOR_DISPATCH: 'Ready for Dispatch',
+  DISPATCHED: 'Dispatched',
+  DELIVERED: 'Delivered',
+  CANCELLED: 'Cancelled',
+};
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'Delivered': return 'bg-green-100 text-green-800';
-      case 'In Progress': return 'bg-blue-100 text-blue-800';
-      case 'Approved': return 'bg-yellow-100 text-yellow-800';
-      case 'Raised': return 'bg-gray-100 text-gray-800';
-      default: return 'bg-gray-100 text-gray-800';
+const STATUS_COLORS: Record<OrderStatus, string> = {
+  ENQUIRY: 'bg-gray-100 text-gray-800',
+  PROFORMA_INVOICE: 'bg-purple-100 text-purple-800',
+  PURCHASE_ORDER: 'bg-yellow-100 text-yellow-800',
+  IN_PRODUCTION: 'bg-blue-100 text-blue-800',
+  READY_FOR_DISPATCH: 'bg-cyan-100 text-cyan-800',
+  DISPATCHED: 'bg-orange-100 text-orange-800',
+  DELIVERED: 'bg-green-100 text-green-800',
+  CANCELLED: 'bg-red-100 text-red-800',
+};
+
+const PAYMENT_COLORS: Record<string, string> = {
+  PENDING: 'bg-red-100 text-red-800',
+  PARTIAL: 'bg-orange-100 text-orange-800',
+  PAID: 'bg-green-100 text-green-800',
+  OVERDUE: 'bg-red-200 text-red-900',
+};
+
+// Statuses where workflow is terminal — no further progression or cancellation
+const TERMINAL_STATUSES: OrderStatus[] = ['DELIVERED', 'CANCELLED'];
+
+// All 8 workflow statuses in order for the update-status dropdown
+const ALL_STATUSES: OrderStatus[] = [
+  'ENQUIRY',
+  'PROFORMA_INVOICE',
+  'PURCHASE_ORDER',
+  'IN_PRODUCTION',
+  'READY_FOR_DISPATCH',
+  'DISPATCHED',
+  'DELIVERED',
+  'CANCELLED',
+];
+
+// ─────────────────────────────────────────────
+// Order Detail Dialog (includes status update + cancel)
+// ─────────────────────────────────────────────
+
+interface OrderDetailDialogProps {
+  order: Order;
+  canEdit: boolean;
+}
+
+function OrderDetailDialog({ order, canEdit }: OrderDetailDialogProps) {
+  const [open, setOpen] = useState(false);
+  const [pendingStatus, setPendingStatus] = useState<OrderStatus>(order.status);
+  const updateStatus = useUpdateOrderStatus();
+
+  const handleStatusChange = async (newStatus: OrderStatus) => {
+    if (newStatus === order.status) return;
+    setPendingStatus(newStatus);
+    try {
+      await updateStatus.mutateAsync({ id: order.id, status: newStatus });
+      toast.success(`Status updated to ${STATUS_LABELS[newStatus]}`);
+    } catch {
+      setPendingStatus(order.status);
+      toast.error('Failed to update order status');
     }
   };
 
-  const getPaymentStatusColor = (status: string) => {
-    switch (status) {
-      case 'Paid': return 'bg-green-100 text-green-800';
-      case 'Partial': return 'bg-orange-100 text-orange-800';
-      case 'Pending': return 'bg-red-100 text-red-800';
-      default: return 'bg-gray-100 text-gray-800';
+  const handleCancel = async () => {
+    try {
+      await updateStatus.mutateAsync({ id: order.id, status: 'CANCELLED' });
+      toast.success('Order has been cancelled');
+      setOpen(false);
+    } catch {
+      toast.error('Failed to cancel order');
+    }
+  };
+
+  const isTerminal = TERMINAL_STATUSES.includes(order.status);
+  const currentDisplayStatus = updateStatus.isPending ? pendingStatus : order.status;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="sm" title="View order details">
+          <Eye className="h-4 w-4" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Order Details — {order.orderNumber}</DialogTitle>
+          <DialogDescription>
+            Created on {new Date(order.createdAt).toLocaleDateString('en-IN')}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-5">
+          {/* Basic Info */}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <Label className="text-gray-500">Customer</Label>
+              <p className="font-medium">{order.customer?.name || '—'}</p>
+              {order.customer?.company && (
+                <p className="text-sm text-gray-500">{order.customer.company}</p>
+              )}
+            </div>
+            <div>
+              <Label className="text-gray-500">Current Status</Label>
+              <div className="mt-1">
+                {updateStatus.isPending ? (
+                  <div className="flex items-center gap-2 text-sm text-gray-500">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Updating…
+                  </div>
+                ) : (
+                  <Badge className={STATUS_COLORS[currentDisplayStatus]}>
+                    {STATUS_LABELS[currentDisplayStatus]}
+                  </Badge>
+                )}
+              </div>
+            </div>
+            <div>
+              <Label className="text-gray-500">Delivery Type</Label>
+              <p className="font-medium">{order.deliveryType?.replace(/_/g, ' ') || '—'}</p>
+            </div>
+            <div>
+              <Label className="text-gray-500">Payment Status</Label>
+              <div className="mt-1">
+                <Badge className={PAYMENT_COLORS[order.paymentStatus] || ''}>
+                  {order.paymentStatus}
+                </Badge>
+              </div>
+            </div>
+            {order.deliveryAddress && (
+              <div className="col-span-2">
+                <Label className="text-gray-500">Delivery Address</Label>
+                <p className="text-sm mt-0.5">{order.deliveryAddress}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Order Items */}
+          {order.items && order.items.length > 0 && (
+            <div>
+              <Label className="text-gray-500 mb-2 block">Order Items</Label>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Product</TableHead>
+                    <TableHead>Qty</TableHead>
+                    <TableHead>Unit Price</TableHead>
+                    <TableHead className="text-right">Total</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {order.items.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell>{item.product?.name || `Product #${item.productId}`}</TableCell>
+                      <TableCell>{item.quantity}</TableCell>
+                      <TableCell>₹{item.unitPrice.toLocaleString('en-IN')}</TableCell>
+                      <TableCell className="text-right">₹{item.total.toLocaleString('en-IN')}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+
+          {/* Financials */}
+          <div className="grid grid-cols-3 gap-4 p-4 bg-gray-50 rounded-lg">
+            <div>
+              <Label className="text-gray-500">Total</Label>
+              <p className="text-xl font-bold">₹{order.totalAmount.toLocaleString('en-IN')}</p>
+            </div>
+            <div>
+              <Label className="text-gray-500">Paid</Label>
+              <p className="text-xl font-bold text-green-600">₹{order.paidAmount.toLocaleString('en-IN')}</p>
+            </div>
+            <div>
+              <Label className="text-gray-500">Due</Label>
+              <p className="text-xl font-bold text-red-600">
+                ₹{(order.totalAmount - order.paidAmount).toLocaleString('en-IN')}
+              </p>
+            </div>
+          </div>
+
+          {/* Notes */}
+          {order.notes && (
+            <div>
+              <Label className="text-gray-500">Notes</Label>
+              <p className="text-sm mt-1">{order.notes}</p>
+            </div>
+          )}
+
+          {/* Status Update — admin/management only, non-terminal orders */}
+          {canEdit && !isTerminal && (
+            <>
+              <Separator />
+              <div className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <RefreshCw className="h-4 w-4 text-gray-500" />
+                  <Label className="text-base font-semibold">Update Status</Label>
+                </div>
+                <div className="flex items-center gap-3">
+                  <Select
+                    value={order.status}
+                    onValueChange={(v) => handleStatusChange(v as OrderStatus)}
+                    disabled={updateStatus.isPending}
+                  >
+                    <SelectTrigger className="w-64">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ALL_STATUSES.map((s) => (
+                        <SelectItem key={s} value={s}>
+                          {STATUS_LABELS[s]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {updateStatus.isPending && (
+                    <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+                  )}
+                </div>
+                <p className="text-xs text-gray-400">
+                  Select a new status from the dropdown above to advance the order workflow.
+                </p>
+
+                {/* Cancel Order — only for non-terminal, non-enquiry orders */}
+                {order.status !== 'ENQUIRY' && (
+                  <div className="pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
+                      onClick={handleCancel}
+                      disabled={updateStatus.isPending}
+                    >
+                      {updateStatus.isPending ? (
+                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                      ) : (
+                        <XCircle className="h-4 w-4 mr-2" />
+                      )}
+                      Cancel Order
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ─────────────────────────────────────────────
+// Delete Order Dialog (ENQUIRY only)
+// ─────────────────────────────────────────────
+
+function DeleteOrderDialog({ order }: { order: Order }) {
+  const [open, setOpen] = useState(false);
+  const deleteOrder = useDeleteOrder();
+
+  const handleDelete = async () => {
+    try {
+      await deleteOrder.mutateAsync(order.id);
+      toast.success(`Order ${order.orderNumber} has been deleted`);
+      setOpen(false);
+    } catch {
+      toast.error('Failed to delete order');
     }
   };
 
   return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Delete order"
+          className="text-red-500 hover:text-red-700 hover:bg-red-50"
+        >
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Delete Order</DialogTitle>
+          <DialogDescription>
+            Only enquiry-stage orders can be permanently deleted. This action cannot be undone.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="rounded-lg border border-red-100 bg-red-50 p-4 text-sm text-red-800">
+          You are about to delete order{' '}
+          <span className="font-semibold">{order.orderNumber}</span> for{' '}
+          <span className="font-semibold">{order.customer?.name || 'this customer'}</span>.
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={handleDelete}
+            disabled={deleteOrder.isPending}
+          >
+            {deleteOrder.isPending && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+            Delete Order
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ─────────────────────────────────────────────
+// Main Component
+// ─────────────────────────────────────────────
+
+export function OrderManagement() {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const { user } = useAuth();
+
+  const { data, isLoading } = useOrders({
+    search: searchTerm || undefined,
+    status: statusFilter === 'All' ? undefined : (statusFilter as OrderStatus),
+    limit: 50,
+  });
+
+  const orders = data?.data || [];
+  const canEdit = user?.role != null && ['ADMIN', 'MANAGEMENT'].includes(user.role);
+
+  if (isLoading) {
+    return (
+      <div className="flex justify-center py-20">
+        <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
+      </div>
+    );
+  }
+
+  return (
     <div className="p-4 md:p-6 space-y-4 md:space-y-6">
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
         <div>
           <h2 className="text-2xl md:text-3xl font-bold">Order Management</h2>
           <p className="text-sm md:text-base text-gray-500">Track and manage all customer orders</p>
         </div>
-        <Dialog>
-          <DialogTrigger asChild>
-            <Button>
-              <Plus className="mr-2 h-4 w-4" />
-              New Order
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>Create New Order</DialogTitle>
-              <DialogDescription>Enter order details to create a new order</DialogDescription>
-            </DialogHeader>
-            <div className="grid grid-cols-2 gap-4 py-4">
-              <div className="space-y-2">
-                <Label>Customer Name</Label>
-                <Input placeholder="Enter customer name" />
-              </div>
-              <div className="space-y-2">
-                <Label>Designer Name</Label>
-                <Input placeholder="Enter designer name" />
-              </div>
-              <div className="space-y-2">
-                <Label>City</Label>
-                <Input placeholder="Enter city" />
-              </div>
-              <div className="space-y-2">
-                <Label>Total Amount</Label>
-                <Input type="number" placeholder="Enter amount" />
-              </div>
-              <div className="space-y-2 col-span-2">
-                <Label>Materials Required</Label>
-                <Input placeholder="Enter materials" />
-              </div>
-              <div className="space-y-2">
-                <Label>Payment Terms</Label>
-                <Select>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select terms" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="100advance">100% Advance</SelectItem>
-                    <SelectItem value="50-50">50% Advance, 50% on Delivery</SelectItem>
-                    <SelectItem value="30days">30 Days Credit</SelectItem>
-                    <SelectItem value="ondelivery">100% on Delivery</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Expected Delivery Date</Label>
-                <Input type="date" />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline">Cancel</Button>
-              <Button>Create Order</Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+        <Link href="/erp/orders/new">
+          <Button>
+            <Plus className="mr-2 h-4 w-4" />
+            New Order
+          </Button>
+        </Link>
       </div>
 
+      {/* Filters */}
       <Card>
         <CardHeader>
           <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
             <div className="flex-1 w-full md:w-auto">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                 <Input
-                  placeholder="Search by order ID or customer name..."
+                  placeholder="Search by order number or customer name..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="pl-10"
                 />
               </div>
             </div>
-            <div className="flex gap-2">
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-40">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="All">All Status</SelectItem>
-                  <SelectItem value="Raised">Raised</SelectItem>
-                  <SelectItem value="Approved">Approved</SelectItem>
-                  <SelectItem value="In Progress">In Progress</SelectItem>
-                  <SelectItem value="Delivered">Delivered</SelectItem>
-                </SelectContent>
-              </Select>
-              <Button variant="outline" size="icon">
-                <Filter className="h-4 w-4" />
-              </Button>
-            </div>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-48">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All Status</SelectItem>
+                {ALL_STATUSES.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </CardHeader>
+
         <CardContent>
-          <Tabs defaultValue="all">
-            <TabsList>
-              <TabsTrigger value="all">All Orders ({mockOrders.length})</TabsTrigger>
-              <TabsTrigger value="active">Active ({mockOrders.filter(o => o.status !== 'Delivered').length})</TabsTrigger>
-              <TabsTrigger value="delivered">Delivered ({mockOrders.filter(o => o.status === 'Delivered').length})</TabsTrigger>
-            </TabsList>
-            
-            <TabsContent value="all" className="mt-4">
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Order ID</TableHead>
-                      <TableHead>Customer</TableHead>
-                      <TableHead>Designer</TableHead>
-                      <TableHead>City</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Amount</TableHead>
-                      <TableHead>Payment</TableHead>
-                      <TableHead>Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredOrders.map((order) => (
-                      <TableRow key={order.id}>
-                        <TableCell className="font-medium">{order.id}</TableCell>
-                        <TableCell>{order.customerName}</TableCell>
-                        <TableCell>{order.designer}</TableCell>
-                        <TableCell>{order.city}</TableCell>
-                        <TableCell>
-                          <Badge className={getStatusColor(order.status)}>{order.status}</Badge>
-                        </TableCell>
-                        <TableCell>₹{(order.totalAmount / 1000).toFixed(0)}K</TableCell>
-                        <TableCell>
-                          <Badge className={getPaymentStatusColor(order.paymentStatus)}>
-                            {order.paymentStatus}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Dialog>
-                            <DialogTrigger asChild>
-                              <Button 
-                                variant="ghost" 
-                                size="sm"
-                                onClick={() => setSelectedOrder(order)}
-                              >
-                                <Eye className="h-4 w-4" />
-                              </Button>
-                            </DialogTrigger>
-                            <DialogContent className="max-w-3xl">
-                              <DialogHeader>
-                                <DialogTitle>Order Details - {order.id}</DialogTitle>
-                              </DialogHeader>
-                              <div className="space-y-4">
-                                <div className="grid grid-cols-2 gap-4">
-                                  <div>
-                                    <Label className="text-gray-500">Customer Name</Label>
-                                    <p className="font-medium">{order.customerName}</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">Designer</Label>
-                                    <p className="font-medium">{order.designer}</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">City</Label>
-                                    <p className="font-medium">{order.city}</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">Enquiry Date</Label>
-                                    <p className="font-medium">{order.enquiryDate}</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">PI Number</Label>
-                                    <p className="font-medium">{order.piNumber}</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">PO Number</Label>
-                                    <p className="font-medium">{order.poNumber}</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">Status</Label>
-                                    <Badge className={getStatusColor(order.status)}>{order.status}</Badge>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">Delivery Date</Label>
-                                    <p className="font-medium">{order.deliveryDate}</p>
-                                  </div>
-                                </div>
-                                
-                                <div>
-                                  <Label className="text-gray-500">Materials</Label>
-                                  <div className="flex flex-wrap gap-2 mt-2">
-                                    {order.materials.map((material, idx) => (
-                                      <Badge key={idx} variant="outline">{material}</Badge>
-                                    ))}
-                                  </div>
-                                </div>
-
-                                <div className="grid grid-cols-3 gap-4 p-4 bg-gray-50 rounded-lg">
-                                  <div>
-                                    <Label className="text-gray-500">Total Amount</Label>
-                                    <p className="text-xl font-bold">₹{(order.totalAmount / 1000).toFixed(0)}K</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">Paid Amount</Label>
-                                    <p className="text-xl font-bold text-green-600">₹{(order.paidAmount / 1000).toFixed(0)}K</p>
-                                  </div>
-                                  <div>
-                                    <Label className="text-gray-500">Due Amount</Label>
-                                    <p className="text-xl font-bold text-red-600">₹{(order.dueAmount / 1000).toFixed(0)}K</p>
-                                  </div>
-                                </div>
-
-                                <div>
-                                  <Label className="text-gray-500">Payment Terms</Label>
-                                  <p className="font-medium">{order.paymentTerms}</p>
-                                </div>
-
-                                <div className="flex gap-2 pt-4">
-                                  <Button variant="outline">
-                                    <Download className="mr-2 h-4 w-4" />
-                                    Download PI
-                                  </Button>
-                                  <Button variant="outline">
-                                    <Download className="mr-2 h-4 w-4" />
-                                    Download PO
-                                  </Button>
-                                </div>
-                              </div>
-                            </DialogContent>
-                          </Dialog>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </TabsContent>
-
-            <TabsContent value="active" className="mt-4">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Order ID</TableHead>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Amount</TableHead>
-                    <TableHead>Delivery Date</TableHead>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Order #</TableHead>
+                  <TableHead>Customer</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Amount</TableHead>
+                  <TableHead>Payment</TableHead>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {orders.map((order: Order) => (
+                  <TableRow key={order.id}>
+                    <TableCell className="font-medium">{order.orderNumber}</TableCell>
+                    <TableCell>{order.customer?.name || '—'}</TableCell>
+                    <TableCell>
+                      <Badge className={STATUS_COLORS[order.status] || ''}>
+                        {STATUS_LABELS[order.status] || order.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>₹{order.totalAmount.toLocaleString('en-IN')}</TableCell>
+                    <TableCell>
+                      <Badge className={PAYMENT_COLORS[order.paymentStatus] || ''}>
+                        {order.paymentStatus}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>{new Date(order.createdAt).toLocaleDateString('en-IN')}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        <OrderDetailDialog order={order} canEdit={canEdit} />
+                        {canEdit && order.status === 'ENQUIRY' && (
+                          <DeleteOrderDialog order={order} />
+                        )}
+                      </div>
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredOrders.filter(o => o.status !== 'Delivered').map((order) => (
-                    <TableRow key={order.id}>
-                      <TableCell className="font-medium">{order.id}</TableCell>
-                      <TableCell>{order.customerName}</TableCell>
-                      <TableCell>
-                        <Badge className={getStatusColor(order.status)}>{order.status}</Badge>
-                      </TableCell>
-                      <TableCell>₹{(order.totalAmount / 1000).toFixed(0)}K</TableCell>
-                      <TableCell>{order.deliveryDate}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TabsContent>
-
-            <TabsContent value="delivered" className="mt-4">
-              <Table>
-                <TableHeader>
+                ))}
+                {orders.length === 0 && (
                   <TableRow>
-                    <TableHead>Order ID</TableHead>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Delivered On</TableHead>
-                    <TableHead>Amount</TableHead>
-                    <TableHead>Payment Status</TableHead>
+                    <TableCell colSpan={7} className="text-center py-8 text-gray-400">
+                      No orders found
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredOrders.filter(o => o.status === 'Delivered').map((order) => (
-                    <TableRow key={order.id}>
-                      <TableCell className="font-medium">{order.id}</TableCell>
-                      <TableCell>{order.customerName}</TableCell>
-                      <TableCell>{order.deliveryDate}</TableCell>
-                      <TableCell>₹{(order.totalAmount / 1000).toFixed(0)}K</TableCell>
-                      <TableCell>
-                        <Badge className={getPaymentStatusColor(order.paymentStatus)}>
-                          {order.paymentStatus}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TabsContent>
-          </Tabs>
+                )}
+              </TableBody>
+            </Table>
+          </div>
         </CardContent>
       </Card>
     </div>
